@@ -178,3 +178,40 @@ def get_html(url: str) -> str:
     if "text/html" not in content_type:
         raise ValueError(f"{url} is not an HTML page (content-type: {content_type or 'missing'})")
     return response.text
+
+
+def crawl_page(
+    base_url: str,
+    current_url: str | None = None,
+    page_data: dict[str, PageData] | None = None,
+) -> None:
+    """Recursively crawl every page on base_url's domain.
+
+    Extracted data is stored in ``page_data``, keyed by normalized URL, so
+    each page is fetched at most once. Links that leave the domain are
+    skipped. Fetch errors are printed and the offending URL is skipped.
+    """
+    if current_url is None:
+        current_url = base_url
+    if page_data is None:
+        page_data = {}
+
+    # Stay on the site we were asked to crawl.
+    if urlsplit(current_url).hostname != urlsplit(base_url).hostname:
+        return
+
+    normalized = normalize_url(current_url)
+    if normalized in page_data:
+        return
+
+    print(f"  crawling: {current_url}")
+    try:
+        html = get_html(current_url)
+    except (requests.RequestException, ValueError) as error:
+        print(f"  skipping {current_url}: {error}")
+        return
+
+    page_data[normalized] = extract_page_data(html, current_url)
+
+    for link in page_data[normalized]["outgoing_links"]:
+        crawl_page(base_url, link, page_data)
