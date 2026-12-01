@@ -1,11 +1,52 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "ollama/gpt-oss:120b",
+  "model": "ollama/Qwen3 coder 30b",
+  "watcher": {
+    "ignore": ["logs/**"],
+  },
+  "compaction": {
+    "auto": true,
+    "keep": {
+      "tokens": 10000,
+    },
+    "buffer": 20000,
+  },
+  "mcp": {
+    "servers": {
+      "context7": { "type": "remote", "url": "https://mcp.context7.com/mcp" },
+      "notion": { "type": "remote", "url": "https://mcp.notion.com/mcp", "disabled": true },
+    },
+  },
   "permissions": [
+    {
+      "action": "run_slop",
+      "resource": "*",
+      "effect": "allow",
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "ask",
+    },
     {
       "action": "shell",
       "resource": "bootdev run *",
       "effect": "allow",
+    },
+    {
+      "action": "subagent",
+      "resource": "explore",
+      "effect": "deny",
+    },
+    {
+      "action": "read",
+      "resource": "*.env",
+      "effect": "deny",
+    },
+    {
+      "action": "skill",
+      "resource": "create-test-program",
+      "effect": "ask",
     },
   ],
 }

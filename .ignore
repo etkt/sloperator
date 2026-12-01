@@ -1,0 +1,2 @@
+# Hidden from search tools (ripgrep, fd) but still tracked by Git.
+uv.lock

@@ -67,6 +67,23 @@ def test_logical_operands_must_be_booleans():
     )
 
 
+def test_loadbearing_declares_an_immutable_variable():
+    source = """loadbearing LIMIT = 100✨
+slop score = 10✨
+score = score + 1✨
+hallucinate(score)✨
+hallucinate(LIMIT)✨"""
+    assert run(source) == "11\n100\n"
+
+
+def test_loadbearing_rejects_assignment_even_from_inner_scopes():
+    source = """loadbearing LIMIT = 100✨
+{
+    LIMIT = 200✨
+}"""
+    assert fails(source) == "SlopLang runtime error at line 3: cannot assign to loadbearing 'LIMIT'"
+
+
 def test_assignment_walks_up_the_scope_chain():
     source = """slop x = 1✨
 {
@@ -152,6 +169,25 @@ hallucinate(f())✨
 hallucinate(f)✨
 hallucinate(hallucinate)✨"""
     assert run(source) == "0\n-42\nstr\n✅\n❌\nnil\n<clanker f>\n<clanker hallucinate>\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("hallucinate()✨", "\n"),
+        ("hallucinate(1)✨", "1\n"),
+        ("hallucinate(1, 2)✨", "1 2\n"),
+        ("hallucinate(“a”, “b”, “c”)✨", "a b c\n"),
+    ],
+)
+def test_hallucinate_accepts_any_number_of_arguments(source: str, expected: str):
+    assert run(source) == expected
+
+
+def test_hallucinate_prints_mixed_values_separated_by_single_spaces():
+    source = """clanker nothing() { }
+hallucinate(“hi”, 42, ✅, nothing())✨"""
+    assert run(source) == "hi 42 ✅ nil\n"
 
 
 def test_variation_selector_after_emoji_is_accepted():

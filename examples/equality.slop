@@ -1,0 +1,4 @@
+— == compares any values, but different types are unequal.
+hallucinate(1 == 1)✨
+hallucinate(1 == “1”)✨
+hallucinate(✅ == 1)✨

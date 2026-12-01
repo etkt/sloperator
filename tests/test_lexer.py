@@ -51,6 +51,10 @@ def test_string_may_contain_em_dash_and_opening_quote():
     assert tokenize("“x — “y”")[0].literal == "x — “y"
 
 
+def test_string_escape_sequences():
+    assert tokenize("“\\n\\t\\”\\\\”")[0].literal == "\n\t”\\"
+
+
 @pytest.mark.parametrize(
     ("source", "line", "message"),
     [
@@ -58,6 +62,7 @@ def test_string_may_contain_em_dash_and_opening_quote():
         ("x;", 1, "semicolons are not supported, end statements with ✨"),
         ("\n// nope", 2, "comments start with an em dash (—), not //"),
         ("– nope", 1, "'–' is an en dash, comments start with an em dash (—)"),
+        ("— a comment\n@", 2, "unexpected character '@'"),
         ("x”", 1, "unexpected closing quote ” without an opening “"),
         ("“abc", 1, "unterminated string"),
         ("“abc\n”", 1, "unterminated string"),

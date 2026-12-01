@@ -69,16 +69,18 @@ class Parser:
     def declaration(self) -> Stmt:
         if self.match(TokenType.SLOP):
             return self.var_decl(self.previous())
+        if self.match(TokenType.LOADBEARING):
+            return self.var_decl(self.previous(), mutable=False)
         return self.statement()
 
-    def var_decl(self, keyword: Token) -> VarDecl:
+    def var_decl(self, keyword: Token, mutable: bool = True) -> VarDecl:
         name = self.expect(
             TokenType.IDENTIFIER, f"expected a variable name after '{keyword.lexeme}'"
         )
         self.expect(TokenType.EQUAL, "expected '=' after variable name, an initializer is required")
         initializer = self.expression()
         self.terminator("variable declaration")
-        return VarDecl(name, initializer, mutable=True)
+        return VarDecl(name, initializer, mutable=mutable)
 
     def statement(self) -> Stmt:
         if self.check(TokenType.CLANKER):
@@ -148,23 +150,23 @@ class Parser:
         return expr
 
     def logic_and(self) -> Expr:
-        expr = self.comparison()
+        expr = self.equality()
         while self.match(TokenType.AND):
-            expr = Logical(expr, self.previous(), self.comparison())
+            expr = Logical(expr, self.previous(), self.equality())
         return expr
 
     def equality(self) -> Expr:
-        expr = self.term()
+        expr = self.comparison()
         while self.match(TokenType.EQUAL_EQUAL, TokenType.BANG_EQUAL):
-            expr = Binary(expr, self.previous(), self.term())
+            expr = Binary(expr, self.previous(), self.comparison())
         return expr
 
     def comparison(self) -> Expr:
-        expr = self.equality()
+        expr = self.term()
         while self.match(
             TokenType.LESS, TokenType.LESS_EQUAL, TokenType.GREATER, TokenType.GREATER_EQUAL
         ):
-            expr = Binary(expr, self.previous(), self.equality())
+            expr = Binary(expr, self.previous(), self.term())
         return expr
 
     def term(self) -> Expr:
@@ -175,9 +177,6 @@ class Parser:
 
     def factor(self) -> Expr:
         expr = self.unary()
-        return self.factor_tail(expr)
-
-    def factor_tail(self, expr: Expr) -> Expr:
         while self.match(TokenType.STAR, TokenType.SLASH):
             expr = Binary(expr, self.previous(), self.unary())
         return expr

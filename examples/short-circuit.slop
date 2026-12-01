@@ -1,0 +1,3 @@
+— && and || short-circuit, so the division by zero on the right never runs.
+hallucinate(❌ && 1 / 0 == 0)✨
+hallucinate(✅ || 1 / 0 == 0)✨

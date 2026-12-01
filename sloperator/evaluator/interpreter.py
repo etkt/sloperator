@@ -61,7 +61,8 @@ class Interpreter:
         match statement:
             case VarDecl(name, initializer, mutable):
                 value = self.evaluate(initializer)
-                self.environment.declare(name.lexeme, value, mutable, name.line)
+                reason = "immutable binding" if mutable else "loadbearing"
+                self.environment.declare(name.lexeme, value, mutable, name.line, reason)
             case Assign(name, _, value_expr):
                 value = self.evaluate(value_expr)
                 self.environment.assign(name.lexeme, value, name.line)
@@ -73,7 +74,6 @@ class Interpreter:
                 elif else_branch is not None:
                     self.execute_block(else_branch, Environment(self.environment))
             case While(condition, body):
-                self.execute_block(body, Environment(self.environment))
                 while self.condition(condition, "ralph"):
                     self.execute_block(body, Environment(self.environment))
             case Ship(_, value_expr):
@@ -131,7 +131,12 @@ class Interpreter:
                     f"operand of unary '-' must be a number, got {type_name(operand)}",
                 )
             return -operand
-        raise SlopRuntimeError(operator.line, "unary '!' is not implemented")
+        if not isinstance(operand, bool):
+            raise SlopRuntimeError(
+                operator.line,
+                f"operand of unary '!' must be a boolean, got {type_name(operand)}",
+            )
+        return not operand
 
     def logical(self, left_expr: Expr, operator: Token, right_expr: Expr) -> Value:
         left = self.evaluate(left_expr)
@@ -202,7 +207,7 @@ class Interpreter:
 
     def call(self, function: Value, arguments: list[Value], paren: Token) -> Value:
         if isinstance(function, Builtin):
-            return function.call(arguments, paren.line)
+            return function.call(tuple(arguments), paren.line)
         if not isinstance(function, SlopFunction):
             raise SlopRuntimeError(paren.line, f"can only call clankers, got {type_name(function)}")
 
@@ -238,10 +243,8 @@ class Interpreter:
             self.environment = previous
             self.call_depth -= 1
 
-    def hallucinate(self, arguments: list[Value], line: int) -> Value:
-        if len(arguments) != 1:
-            raise SlopRuntimeError(line, "hallucinate expects 1 argument")
-        self.out.write(stringify(arguments[0]) + "\n")
+    def hallucinate(self, arguments: tuple[Value, ...], line: int) -> Value:
+        self.out.write(" ".join(stringify(value) for value in arguments) + "\n")
         return None
 
 
