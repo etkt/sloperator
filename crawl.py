@@ -4,12 +4,16 @@ import re
 from typing import TypedDict
 from urllib.parse import urljoin, urlsplit
 
+import requests
 from bs4 import BeautifulSoup, Tag
 
 _PERCENT_ENCODING = re.compile(r"%[0-9a-fA-F]{2}")
 
 # Both defaults are dropped because the scheme itself is stripped.
 _DEFAULT_PORTS = {80, 443}
+
+# Identifies the crawler to the servers we visit.
+USER_AGENT = "BootCrawler/1.0"
 
 
 class PageData(TypedDict):
@@ -158,3 +162,19 @@ def get_urls_from_html(html: str, base_url: str) -> list[str]:
         if isinstance(href, str) and href:
             urls.append(urljoin(base_url, href))
     return urls
+
+
+def get_html(url: str) -> str:
+    """Fetch the HTML of ``url``.
+
+    Raises requests.exceptions.HTTPError for error status codes (400+)
+    and ValueError if the response is not text/html. Other failures
+    (DNS, connection refused, timeouts, ...) propagate as
+    requests.exceptions.RequestException.
+    """
+    response = requests.get(url, headers={"User-Agent": USER_AGENT})
+    response.raise_for_status()
+    content_type = response.headers.get("Content-Type", "").lower()
+    if "text/html" not in content_type:
+        raise ValueError(f"{url} is not an HTML page (content-type: {content_type or 'missing'})")
+    return response.text
