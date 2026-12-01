@@ -5,7 +5,7 @@ Usage: uv run main.py BASE_URL
 
 import sys
 
-from crawl import get_html
+from crawl import crawl_page
 
 
 def main() -> int:
@@ -17,7 +17,11 @@ def main() -> int:
         return 1
     base_url = sys.argv[1]
     print(f"starting crawl of: {base_url}")
-    print(get_html(base_url))
+    page_data = {}
+    crawl_page(base_url, base_url, page_data)
+    print(f"found {len(page_data)} pages:")
+    for data in page_data.values():
+        print(data)
     return 0
 
 
