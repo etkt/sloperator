@@ -1,10 +1,11 @@
 """URL crawling utilities."""
 
+import asyncio
 import re
 from typing import TypedDict
 from urllib.parse import urljoin, urlsplit
 
-import requests
+import aiohttp
 from bs4 import BeautifulSoup, Tag
 
 _PERCENT_ENCODING = re.compile(r"%[0-9a-fA-F]{2}")
@@ -164,54 +165,104 @@ def get_urls_from_html(html: str, base_url: str) -> list[str]:
     return urls
 
 
-def get_html(url: str) -> str:
-    """Fetch the HTML of ``url``.
+class AsyncCrawler:
+    """Manages the shared state for a concurrent crawl of one site.
 
-    Raises requests.exceptions.HTTPError for error status codes (400+)
-    and ValueError if the response is not text/html. Other failures
-    (DNS, connection refused, timeouts, ...) propagate as
-    requests.exceptions.RequestException.
+    Use it as an async context manager (it opens and closes the aiohttp
+    session) and call :meth:`crawl` to collect the page data.
     """
-    response = requests.get(url, headers={"User-Agent": USER_AGENT})
-    response.raise_for_status()
-    content_type = response.headers.get("Content-Type", "").lower()
-    if "text/html" not in content_type:
-        raise ValueError(f"{url} is not an HTML page (content-type: {content_type or 'missing'})")
-    return response.text
+
+    def __init__(self, base_url: str, max_concurrency: int = 5) -> None:
+        self.base_url = base_url
+        self.base_domain = urlsplit(base_url).hostname
+        self.page_data: dict[str, PageData] = {}
+        self.visited: set[str] = set()
+        self.lock = asyncio.Lock()
+        self.max_concurrency = max_concurrency
+        self.semaphore = asyncio.Semaphore(max_concurrency)
+        self.session: aiohttp.ClientSession | None = None
+
+    async def __aenter__(self) -> "AsyncCrawler":
+        self.session = aiohttp.ClientSession()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self.session.close()
+
+    async def add_page_visit(self, normalized_url: str) -> bool:
+        """Record ``normalized_url`` as scheduled for crawling.
+
+        Returns True the first time the page is seen, False if it was
+        already scheduled (so the caller knows to skip it).
+        """
+        async with self.lock:
+            if normalized_url in self.visited:
+                return False
+            self.visited.add(normalized_url)
+            return True
+
+    async def get_html(self, url: str) -> str:
+        """Fetch the HTML of ``url`` using the shared aiohttp session.
+
+        Raises aiohttp.ClientResponseError for error status codes (400+)
+        and ValueError if the response is not text/html. Other failures
+        (DNS, connection refused, timeouts, ...) propagate as
+        aiohttp.ClientError.
+        """
+        async with self.session.get(url, headers={"User-Agent": USER_AGENT}) as response:
+            response.raise_for_status()
+            content_type = response.headers.get("Content-Type", "").lower()
+            if "text/html" not in content_type:
+                message = f"{url} is not an HTML page (content-type: {content_type or 'missing'})"
+                raise ValueError(message)
+            return await response.text()
+
+    async def crawl_page(self, current_url: str | None = None) -> None:
+        """Recursively crawl every page on base_url's domain, concurrently.
+
+        Links that leave the domain are skipped. Each page is scheduled
+        at most once (the visited set) and fetched at most once, with at
+        most ``max_concurrency`` fetches in flight at the same time.
+        Fetch errors are printed and the offending URL is skipped.
+        Extracted data is stored in ``page_data``, keyed by normalized URL.
+        """
+        if current_url is None:
+            current_url = self.base_url
+
+        # Stay on the site we were asked to crawl.
+        if urlsplit(current_url).hostname != self.base_domain:
+            return
+
+        normalized = normalize_url(current_url)
+        if not await self.add_page_visit(normalized):
+            return
+
+        print(f"  crawling: {current_url}")
+        async with self.semaphore:
+            try:
+                html = await self.get_html(current_url)
+            except (aiohttp.ClientError, ValueError) as error:
+                print(f"  skipping {current_url}: {error}")
+                return
+
+        data = extract_page_data(html, current_url)
+        async with self.lock:
+            self.page_data[normalized] = data
+
+        tasks = [asyncio.create_task(self.crawl_page(link)) for link in data["outgoing_links"]]
+        await asyncio.gather(*tasks)
+
+    async def crawl(self) -> dict[str, PageData]:
+        """Start crawling from base_url and return the collected page data."""
+        await self.crawl_page(self.base_url)
+        return self.page_data
 
 
-def crawl_page(
-    base_url: str,
-    current_url: str | None = None,
-    page_data: dict[str, PageData] | None = None,
-) -> None:
-    """Recursively crawl every page on base_url's domain.
+async def crawl_site_async(base_url: str, max_concurrency: int = 5) -> dict[str, PageData]:
+    """Concurrently crawl every page on base_url's domain.
 
-    Extracted data is stored in ``page_data``, keyed by normalized URL, so
-    each page is fetched at most once. Links that leave the domain are
-    skipped. Fetch errors are printed and the offending URL is skipped.
+    Returns the extracted page data keyed by normalized URL, so each page
+    is fetched at most once and links that leave the domain are skipped.
     """
-    if current_url is None:
-        current_url = base_url
-    if page_data is None:
-        page_data = {}
-
-    # Stay on the site we were asked to crawl.
-    if urlsplit(current_url).hostname != urlsplit(base_url).hostname:
-        return
-
-    normalized = normalize_url(current_url)
-    if normalized in page_data:
-        return
-
-    print(f"  crawling: {current_url}")
-    try:
-        html = get_html(current_url)
-    except (requests.RequestException, ValueError) as error:
-        print(f"  skipping {current_url}: {error}")
-        return
-
-    page_data[normalized] = extract_page_data(html, current_url)
-
-    for link in page_data[normalized]["outgoing_links"]:
-        crawl_page(base_url, link, page_data)
+    async with AsyncCrawler(base_url, max_concurrency=max_concurrency) as crawler:
+        return await crawler.crawl()
