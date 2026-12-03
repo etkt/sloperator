@@ -7,6 +7,7 @@ import asyncio
 import sys
 
 from crawl import crawl_site_async
+from json_report import write_json_report
 
 # Defaults when the optional arguments are not given on the command line.
 DEFAULT_MAX_CONCURRENCY = 1
@@ -32,8 +33,7 @@ async def main() -> int:
         base_url, max_concurrency=max_concurrency, max_pages=max_pages
     )
     print(f"found {len(page_data)} pages:")
-    for data in page_data.values():
-        print(data)
+    write_json_report(page_data)
     return 0
 
 
