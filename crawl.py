@@ -169,10 +169,13 @@ class AsyncCrawler:
     """Manages the shared state for a concurrent crawl of one site.
 
     Use it as an async context manager (it opens and closes the aiohttp
-    session) and call :meth:`crawl` to collect the page data.
+    session) and call :meth:`crawl` to collect the page data. Crawling
+    stops gracefully once ``max_pages`` pages have been crawled.
     """
 
-    def __init__(self, base_url: str, max_concurrency: int = 5) -> None:
+    def __init__(
+        self, base_url: str, max_concurrency: int = 5, max_pages: int | None = None
+    ) -> None:
         self.base_url = base_url
         self.base_domain = urlsplit(base_url).hostname
         self.page_data: dict[str, PageData] = {}
@@ -180,6 +183,9 @@ class AsyncCrawler:
         self.lock = asyncio.Lock()
         self.max_concurrency = max_concurrency
         self.semaphore = asyncio.Semaphore(max_concurrency)
+        self.max_pages = max_pages
+        self.should_stop = False
+        self.all_tasks: set[asyncio.Task] = set()
         self.session: aiohttp.ClientSession | None = None
 
     async def __aenter__(self) -> "AsyncCrawler":
@@ -193,9 +199,18 @@ class AsyncCrawler:
         """Record ``normalized_url`` as scheduled for crawling.
 
         Returns True the first time the page is seen, False if it was
-        already scheduled (so the caller knows to skip it).
+        already scheduled (so the caller knows to skip it). Once the
+        max_pages limit is reached, should_stop is set so the crawler
+        winds down: already scheduled fetches finish, but no new pages
+        are scheduled.
         """
         async with self.lock:
+            if self.should_stop:
+                return False
+            if self.max_pages is not None and len(self.visited) >= self.max_pages:
+                self.should_stop = True
+                print("Reached maximum number of pages to crawl.")
+                return False
             if normalized_url in self.visited:
                 return False
             self.visited.add(normalized_url)
@@ -226,6 +241,9 @@ class AsyncCrawler:
         Fetch errors are printed and the offending URL is skipped.
         Extracted data is stored in ``page_data``, keyed by normalized URL.
         """
+        if self.should_stop:
+            return
+
         if current_url is None:
             current_url = self.base_url
 
@@ -249,8 +267,15 @@ class AsyncCrawler:
         async with self.lock:
             self.page_data[normalized] = data
 
-        tasks = [asyncio.create_task(self.crawl_page(link)) for link in data["outgoing_links"]]
-        await asyncio.gather(*tasks)
+        tasks = []
+        for link in data["outgoing_links"]:
+            task = asyncio.create_task(self.crawl_page(link))
+            self.all_tasks.add(task)
+            tasks.append(task)
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            self.all_tasks.difference_update(tasks)
 
     async def crawl(self) -> dict[str, PageData]:
         """Start crawling from base_url and return the collected page data."""
@@ -258,11 +283,17 @@ class AsyncCrawler:
         return self.page_data
 
 
-async def crawl_site_async(base_url: str, max_concurrency: int = 5) -> dict[str, PageData]:
+async def crawl_site_async(
+    base_url: str, max_concurrency: int = 5, max_pages: int | None = None
+) -> dict[str, PageData]:
     """Concurrently crawl every page on base_url's domain.
 
     Returns the extracted page data keyed by normalized URL, so each page
     is fetched at most once and links that leave the domain are skipped.
+    Crawling stops once ``max_pages`` pages have been crawled (None means
+    no limit).
     """
-    async with AsyncCrawler(base_url, max_concurrency=max_concurrency) as crawler:
+    async with AsyncCrawler(
+        base_url, max_concurrency=max_concurrency, max_pages=max_pages
+    ) as crawler:
         return await crawler.crawl()
